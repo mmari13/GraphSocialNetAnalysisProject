@@ -1,0 +1,28 @@
+
+# Core dependencies
+duckdb>=1.0.0
+pandas>=2.0.0
+pyarrow>=14.0.0
+
+# Graph and network analysis
+networkx>=3.0 
+igraph==0.11.4
+leidenalg==0.10.2
+
+#requires python <= 3.10 and C++ build tools
+infomap==2.8.0 
+
+
+# Visualization
+matplotlib>=3.8.0
+plotly==5.20.0
+seaborn==0.13.0
+pycairo>=1.24.0
+geopandas==1.1.1
+
+
+# MongoDB 
+pymongo>=4.5.0
+
+
+

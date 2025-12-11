@@ -1,0 +1,2 @@
+Downloaded yearly migration data zip files by data year links at https://www.irs.gov/statistics/soi-tax-stats-migration-data 
+2017-2018 zip file does not contain a state outflow file so I got it from a link on that years data page: https://www.irs.gov/statistics/soi-tax-stats-migration-data-2017-2018 thats why its seperate

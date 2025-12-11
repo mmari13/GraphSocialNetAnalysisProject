@@ -1,0 +1,630 @@
+---
+title: "Final Project Report CS43118 Group #9"
+subtitle: "Graph Based Analysis of U.S. Interstate Migration Patterns Using IRS Data (2017–2022)"
+author: Marianna Matousek
+date: December 10, 2025
+format: pdf
+editor: visual
+---
+
+Project files, code, data, etc are available in GitHub repository:
+
+<https://github.com/mmari13/GraphSocialNetAnalysisProject>
+
+## Introduction
+
+This project explores U.S. state-to-state migration patterns using network and graph analysis techniques. Narratives about migration appear constantly in the news—especially claims about California losing residents to Texas or people relocating to Florida in large numbers. These reports are often politically motivated, so the goal of this project was to look at the data itself and examine what current migration patterns actually show. The analysis uses publicly available state-to-state migration data from the IRS.
+
+As described on the IRS SOI Tax Stats website, the IRS U.S. population migration data are “based on year-to-year address changes reported on individual income tax returns filed with the IRS.” For this project, I used the migration years from 2017–18 through the most recent available period, 2021–22. This five-year span was chosen to provide a long enough window to observe changes in modern migration patterns and compare trends across multiple years.
+
+The full IRS migration dataset consists of **inflow** and **outflow** tables, which report bidirectional migration between geographic areas at either the state-to-state or county-to-county level. Each inflow table counts households entering a state from all other states, while the corresponding outflow table counts households leaving that state. These tables are essentially mirror images of each other, but each is reported from the perspective of migration flow.
+
+The IRS provides three key migration-related variables: **N1**, **N2**, and **AGI**.
+
+-   N1 represents the number of tax returns (households) that reported an address change in that migration year.
+
+-   N2 represents the total number of exemptions on those returns, which serves as a proxy for the number of individuals in those migrating households.
+
+-   AGI stands for *Adjusted Gross Income*, which is the IRS measure of total income after allowable adjustments; it provides an estimate of the income level associated with the migrating households.
+
+Although the original project proposal involved all these variables in the end the focus was narrowed to household migration, using the N1 variable. Because the dataset is based on address changes reported on tax returns—and because the analysis concentrated only on that one variable—the scope of this project is limited to migration patterns of U.S. taxpaying households and excludes groups such as non-filing individuals, retirees with no filing requirement, certain low-income households, and others who move but do not appear in IRS records.
+
+This project focuses on community detection using the Leiden algorithm, implemented in three variations: standard modularity-based Leiden, CPM Leiden, and Reichardt–Bornholdt (RB) Leiden, each of which uses a different objective function or resolution model. In addition to Leiden, the Infomap algorithm was used as a contrasting approach because it detects communities based on information flow rather than modularity. Initial data cleaning was done using R. Although the amount of data ended up being small duckDB was used to tranfer data from R to Python just as personal practice of using SQL like queries. All graph construction and community detection were performed in Python, using `pandas` for data transformation, `igraph` for building the directed weighted migration networks, and `leidenalg` for the various Leiden configurations. Infomap was run through the `infomap` Python package.(infomap python binding required python version no later than 3.10 and C++ Build Tools download from Microsoft Visual Studio)
+
+For visualizing the detected communities on U.S. maps, I used state boundary shapefiles from the Natural Earth public domain map dataset Admin 1 boundaries file for the united states with `geopandas` and and `igraph` to better communicate community detection results and to be able to present network graph changes for a few key states over the 5 year period.
+
+The analysis included identifying communities (clusters), comparing algorithm outputs, observing how community membership changed over the years, and calculating summary statistics for both communities and individual states. Additional analysis steps involved computing internal vs. external flows of community net migration as well as state-level migration patterns with particular focus on results of states such as California, Florida, and Texas, New York and Ohio. The project also compared map-based visualizations and graph network layouts from two algorithms: RB Leiden and Infomap to evaluate how different methods partition the same migration network and how stable those partitions were across the five-year period.
+
+## Related Works
+
+This project primarily draws on prior work in community detection. The main algorithm used was Leiden, a modularity-based method that improves on the earlier Louvain algorithm. The Infomap algorithm was also included both as a comparison point and as a practical tool for helping identify an appropriate resolution range for RB Leiden when searching for stable communities. The related works for this project consist of the original papers that introduced these algorithms and the models they are based on.
+
+-   The introductory paper for the Louvain algorithm:\
+    *“Fast unfolding of communities in large networks”* by Vincent D. Blondel, Jean-Loup Guillaume, Renaud Lambiotte, and Etienne Lefebvre (2008).
+
+-   The introductory paper for the Leiden algorithm:\
+    *“From Louvain to Leiden: Guaranteeing well-connected communities”* by Vincent Traag, Ludo Waltman, and Nees Jan van Eck (2019).
+
+-   The introductory paper for the Infomap algorithm:\
+    *“Maps of random walks on complex networks reveal community structure”* by Martin Rosvall and Carl T. Bergstrom (2008).
+
+The Louvain algorithm is one of the earliest and most widely used methods for community detection in large networks. It introduced a fast, greedy optimization approach for maximizing modularity, allowing large graphs to be clustered efficiently. Louvain’s two-phase process, local node movement followed by graph aggregation, established a framework that Leiden later built upon. Although highly popular due to its speed, simplicity and availability in software, Louvain has known limitations, including the possibility of producing disconnected communities and its sensitivity to resolution limits. These issues as well as speed improvements were rectified by in the Leiden algorithm.
+
+The Leiden algorithm was introduced as a direct improvement to Louvain. Leiden ensures each community is internally well-connected before aggregation, which leads to more reliable and interpretable partitions. It achieves this by adding an intermediate refinement phase between the local-moving and aggregation steps. During the refinement phase, Leiden examines the preliminary communities produced in the local-moving step and splits them into smaller, guaranteed-connected subcommunities if necessary. This prevents the algorithm from grouping together nodes that have weak or no internal connectivity which was a major problem with Louvain.
+
+Beyond guaranteeing well-connected communities, Leiden improves on Louvain in several ways: it converges faster, yields more stable partitions across runs, and offers more flexible control over resolution settings. This flexibility comes in from earlier work by one of Leiden’s authors, Vincent Traag, who introduced the Constant Potts Model (CPM) as a resolution-limit-free alternative to modularity. Unlike modularity, which tends to favor certain community sizes due to its built-in resolution limit, CPM allows communities to be detected based on absolute edge densities rather than relative comparisons to a null model(ie the Newman-Girvan modularity null model).
+
+Even though Leiden is designed for large-scale networks, these advantages still matter for a smaller network like the 50 U.S. states. The ability to guarantee well-connected communities and obtain more consistent partitions made Leiden a sensible initial choice for this project as it is considered ideal for general purpose community detection.
+
+Three variations of Leiden were used, each based on a different quality function: standard modularity Leiden, CPM Leiden, and Reichardt–Bornholdt (RB) Leiden. Standard modularity Leiden uses the classic modularity objective; CPM Leiden replaces modularity with the Constant Potts Model to avoid some resolution-limit constraints; and RB Leiden applies the Reichardt–Bornholdt model, which introduces a t tunable resolution parameter that allows the user to control the granularity of detected communities. Because RB Leiden allows many possible partitions depending on the chosen resolution, selecting an appropriate resolution range became a significant part of the project. This motivated the addition of the Infomap algorithm as an external point of comparison to help identify a stable community structure.
+
+Infomap approaches community detection from an information-theoretic perspective, identifying communities by minimizing the description length of random walks on the network rather than optimizing a modularity score. Because the IRS migration network is directed and represents the flow of households between states, Infomap provides a conceptually natural way to detect regions that reflect actual movement patterns rather than purely structural density. Infomap served as a useful benchmark when working with RB Leiden’s tunable resolution parameter: its consistent, flow-based partitions helped guide the selection of resolution settings that produced stable and interpretable community structures in Leiden.
+
+## Methodology
+
+### Data Acquisition and Extraction:
+
+-   source: IRS SOI TAX Stats Websits
+
+-   Years 2017-18 through 2021-22 (up to most recent available)
+
+-   Files downloaded: state inflow and outflow CSVs for each year
+
+-   Tools used: R for cleaning, DuckDB for querying(just to practice SQL it didn't end up being an important tool for the project because the data is quite small)
+
+-   Steps:
+
+    -   load inflow and outflow tables
+
+    -   Remove rows with summary data- migration numbers within states, migration from outside the country, total migration from outside the state \[code in: R/01_clean.R\]
+
+    -   Loaded tables to DuckDB
+
+    -   **took the inflow table and combined the bidirectional flows in into a single net migration table**
+
+        -   For each state pair(A-\>B, B-\>A), computed net N1
+
+        -   removed suppressed flows (IRS mark any flows with \<20 housholds as -1)
+
+        -   Kept the dominant direction by labeling the states as netsender or netreceiver and saving the net migration household as n1_net \[code in: R/31_net_transform.R}
+
+        -   loaded all the created tables to DuckDB \[code in: R/20_duckDB_init.R\] for use in Python for graph construction and analysis
+
+Snippet/general gist of the code logic that made net household migration table that is used for graph construction:
+
+```{r}
+#| eval: false
+
+#full code in 31_net_tranform.R
+
+# Pair reversed flows using min/max fips
+inflow_pairs <- inflow %>%
+  mutate(
+    min_fips = pmin(y1_statefips, y2_statefips),
+    max_fips = pmax(y1_statefips, y2_statefips),
+    dir = if_else(y1_statefips == min_fips, "min_to_max", "max_to_min")
+  )
+
+# Pivot into one row per state pair
+inflow_wide <- inflow_pairs %>%
+  select(year_code, min_fips, max_fips, dir, n1) %>%
+  pivot_wider(names_from = dir, values_from = n1)
+
+# Compute dominant direction and net flow
+net_n1 <- inflow_wide %>%
+  mutate(
+    netsender = if_else(n1_min_to_max > n1_max_to_min, min_fips, max_fips),
+    netreceiver = if_else(n1_min_to_max > n1_max_to_min, max_fips, min_fips),
+    n1_net = abs(n1_min_to_max - n1_max_to_min)
+  )
+```
+
+### Graph Construction
+
+-   Used Python + pandas + igraph
+-   Graph type created: directed, weighted graph
+-   Nodes: 50 U.S. states + District of Columbia
+-   edge weight: Net N1 (net number of households moved from source state to target state)
+-   Constructed edge lists
+-   created annual networks(one graph per year) \[code in: py/load_netmigration_graph.py\]
+
+Snippet of code for graph formation:
+
+```{python}
+#| eval: false
+
+#Full code in: load_netmigration_graph.py 
+
+# Load net household migration and state lookup tables
+net = con.execute("SELECT * FROM household_netflow").df()
+states = con.execute("SELECT * FROM state_lookup").df()
+
+# Join to attach readable state names
+df = net.merge(states, left_on="netsender_code", right_on="statefips") \
+        .rename(columns={"state_name": "sender_name"}) \
+        .merge(states, left_on="netreceiver_code", right_on="statefips") \
+        .rename(columns={"state_name": "receiver_name"})
+
+# Build directed, weighted edgelist
+edges = list(zip(df["sender_name"], df["receiver_name"]))
+weights = df["n1_net"].tolist()
+
+# Construct igraph network
+g = ig.Graph.TupleList(edges, directed=True)
+g.es["weight"] = weights
+```
+
+### Community Detection Algorithms
+
+-   Several community detection algorithms were applied to the annual migration networks:
+
+    -   Standard Modularity Leiden – uses the classic Newman–Girvan modularity objective.
+    -   CPM Leiden – based on the Constant Potts Model; not used in the main analysis
+    -   RB Leiden – the primary algorithm used in this project due to its tunable resolution parameter.
+    -   Infomap – a flow-based method used as a comparison and as a reference for identifying stable RB partitions
+
+    ### RB Leiden and the Resolution Parameter
+
+    RB Leiden optimizes the Reichardt–Bornholdt (RB) quality function, which modifies standard modularity by introducing a tunable resolution parameter, ($\gamma$). The parameter controls the granularity of the detected communities: higher values of ($\gamma$) tend to produce more, smaller communities, while lower values yield fewer, larger communities.
+
+    For a directed, weighted network, the RB quality function is given by:
+
+$$
+Q_{\text{RB}} \;=\; \frac{1}{m} \sum_{i,j}
+\left(
+A_{ij} - \gamma \frac{k_i^{\text{out}} k_j^{\text{in}}}{m}
+\right)\delta(c_i, c_j),
+$$
+
+where ($k_i^{\text{out}}$) and ($k_j^{\text{in}}$) are the out-strength and in-strength (weighted degrees) of nodes (i) and (j), respectively.
+
+### Parameter Exploration
+
+Since the default modularity Leiden results will always produce a fixed and relatively coarse partition, and CPM Leiden was not compatible with the dense nature of the migration network, the project focused on RB Leiden. Unlike the other variants, RB Leiden allows different numbers of communities to emerge depending on the chosen resolution parameter ($\gamma$). The goal of exploring ($\gamma$) was to identify a level of resolution at which the community structure appeared stable across multiple nearby parameter values, suggesting a more persistent underlying pattern rather than an artifact of a single setting.
+
+Infomap was introduced into this process to provide an additional, conceptually different perspective on community structure. Because Infomap is not based on modularity but on flow dynamics, it served as a useful comparison point when evaluating which RB Leiden resolutions produced partitions that were both stable and interpretable. The intention was not to match RB Leiden to Infomap, but to use Infomap as an external reference to avoid relying solely on modularity Leiden results when assessing potential community structure.
+
+Code snippets for running leiden and infomap algorithms:
+
+```{python}
+#| eval: false
+
+#Full code in py/run_comm_detection.py
+# Run community detection on each year's graph
+
+# Modularity Leiden
+partition = leidenalg.find_partition(
+    g,
+    leidenalg.ModularityVertexPartition,
+    weights=g.es["weight"],
+    seed=112625
+)
+
+# CPM Leiden (alternative Potts model)
+partition = leidenalg.find_partition(
+    g,
+    leidenalg.CPMVertexPartition,
+    resolution_parameter=2.0,
+    weights=g.es["weight"],
+    seed=112625
+)
+
+# RB Leiden (main focus)
+partition = leidenalg.find_partition(
+    g,
+    leidenalg.RBConfigurationVertexPartition,
+    resolution_parameter=0.7,
+    weights=g.es["weight"],
+    seed=112625
+)
+
+# Infomap (flow-based method)
+im = Infomap("--directed --two-level")
+for e in g.es:
+    im.add_link(e.source, e.target, e["weight"])
+im.run()
+
+```
+
+### Community Analysis
+
+After determining community assignments using the Leiden algorithm, the next step was to analyze how each identified region behaved in terms of migration flows. The goal of this stage was to characterize communities not only by membership, but by how strongly they exchanged households internally versus with the outside world.
+
+**Flow measures:**
+
+For each year and each RB Leiden community, three primary flow quantities were computed:
+
+-   Internal Flow: The total movement of households within the community (i.e., between states belonging to the same cluster).\
+    High internal flow indicates that a community functions as a cohesive internal migration system.
+
+-   External Outflow: The total number of households leaving the community for states in other communities.
+
+-   External Inflow: The total number of households entering the community from states outside the community.
+
+From these components, two derived metrics were constructed:
+
+-   Net External Flow = External Inflow – External Outflow
+
+    -   Positive values indicate that the community gains households from outside;\
+        negative values indicate net losses to other communities.
+
+-   Total Migration Activity = Internal Flow + External Inflow + External Outflow
+
+    -   Used to contextualize net migration relative to the overall scale of movement affecting the region.
+
+**Flow Profile Classification:**
+
+To summarize community-level behavior across years, a simple classification rule was developed based on the magnitude of net external flow relative to total migration activity:
+
+-   **Attractor:** Net external inflow is materially positive compared to total activity.
+
+-   **Disperser:** Net external outflow dominates over inflow.
+
+-   **Stable:** Net inflow/outflow is small relative to total activity\
+    (defined using a ±5% threshold to avoid overinterpreting negligible differences).
+
+This classification compresses multiple flow metrics into a single interpretable label for each community in each year, enabling migration dynamics to be summarized and compared efficiently across time.
+
+Code snippet from flow analysis:
+
+```{python}
+#| eval: false
+
+#full code in py/community_analysis.py
+
+def classify_flow(row):
+    # total amount of migration activity touching the community
+    total_flow = row["internal_total"] + row["external_out"] + row["external_in"]
+
+    if total_flow == 0:
+        return "Stable"  # avoids divide by zero
+
+    ratio = abs(row["net_external"]) / total_flow
+
+    if ratio < 0.05:
+        return "Stable"
+    elif row["net_external"] > 0:
+        return "Attractor"
+    else:
+        return "Disperser"
+      
+# make the classification column
+# apply row-wise
+flows_by_comm["flow_profile"] = flows_by_comm.apply(classify_flow, axis=1)
+
+```
+
+### Visualization
+
+Community detection results were visualized using both geographic maps and network diagrams. U.S. state boundaries were drawn using Natural Earth public-domain shape-files, which were loaded and processed with the `geopandas` library. These maps were used to display community assignments across the 50 states for each year and for each algorithm(except CPM Leiden).
+
+In addition to geographic maps, network-style visualizations were created using `igraph`, highlighting migration flows from the perspective of some key individual states and showing how those flows changed over time.
+
+This is less a snippet and more of a general idea of how shapefiles overlay for graph visualization was used but the real code is more involved with the algorithm results and is in two scripts: py/community_visualization.py and py/graph_visualization.py
+
+```{python}
+#| eval: false
+# Load state boundaries
+states = gpd.read_file("ne_110m_admin_1_states_provinces.shp")
+states = states[states["admin"] == "United States of America"].to_crs(epsg=5070)
+
+# Compute state centroids for drawing edges
+states["cx"] = states.geometry.centroid.x
+states["cy"] = states.geometry.centroid.y
+coords = {row["name"]: (row["cx"], row["cy"]) for i, row in states.iterrows()}
+
+# Select a year's migration graph
+g = year_graphs[2021]
+
+# Plot base map
+fig, ax = plt.subplots(figsize=(10, 7))
+states.plot(ax=ax, color="lightgrey", edgecolor="black")
+
+# Draw migration edges
+for e in g.es:
+    s = g.vs[e.source]["name"]
+    t = g.vs[e.target]["name"]
+    x1, y1 = coords[s]
+    x2, y2 = coords[t]
+    ax.plot([x1, x2], [y1, y2], color="steelblue", alpha=0.5, 
+      linewidth=e["weight"] / 8000) #make edge width proportional
+
+ax.set_title("Migration Flows on U.S. Map (2021)")
+ax.axis("off")
+plt.show()
+```
+
+\newpage
+
+## Results
+
+### All-Years Graph Analysis Results:
+
+Calculating the weighted in degree and weighted out degree gave the 5 year total of net migration for the top ten "sender" states and top ten "receiver" states.:
+
+**Top 10 Net Senders (Total Out-Strength Across 2017–2022):**
+
+| **Rank** | **State**     | **Total Net Outflow** |
+|---------:|---------------|----------------------:|
+|        1 | California    |               152,316 |
+|        2 | New York      |               110,221 |
+|        3 | Illinois      |                45,904 |
+|        4 | New Jersey    |                42,636 |
+|        5 | Massachusetts |                27,695 |
+|        6 | Pennsylvania  |                27,528 |
+|        7 | Maryland      |                20,795 |
+|        8 | Washington    |                16,312 |
+|        9 | Virginia      |                15,035 |
+|       10 | Louisiana     |                15,017 |
+
+\newpage
+
+**Top 10 Net Receivers (Total Out-Strength Across 2017–2022):**
+
+| **Rank** | **State**      | **Total Net Inflow** |
+|---------:|----------------|---------------------:|
+|        1 | Florida        |              136,882 |
+|        2 | Texas          |               91,769 |
+|        3 | North Carolina |               47,629 |
+|        4 | South Carolina |               32,978 |
+|        5 | Tennessee      |               31,693 |
+|        6 | Arizona        |               31,657 |
+|        7 | Georgia        |               27,381 |
+|        8 | New Jersey     |               21,816 |
+|        9 | Nevada         |               19,676 |
+|       10 | Washington     |               19,517 |
+
+The combined all-years strength analysis highlights clear patterns in long-term net migration dynamics. California and New York stand out as the dominant net senders of households, with total net outflows far exceeding those of any other state. On the receiving side, Florida and Texas are the strongest net attractors by a wide margin, reflecting sustained population gains across the entire five-year period. Several southeastern and Sun Belt states—including North Carolina, South Carolina, Tennessee, Arizona, and Georgia—also exhibit substantial net inflows.
+
+\newpage
+
+### Per Year Graph Analysis Results:
+
+#### Total Net Migration Volume per year
+
+| Migration Year | Total Net Flow Volume |
+|----------------|-----------------------|
+| 2017–2018      | 464,942               |
+| 2018–2019      | 470,537               |
+| 2019–2020      | 604,690               |
+| 2020–2021      | 710,774               |
+| 2021–2022      | 665,063               |
+
+: Summing the edge weights for each year reflects the total magnitude of net-directed migration between states. By this measure, the 2020–21 period shows the strongest directional imbalance, meaning that the differences between states gaining and losing households were greatest in this year than in any other period in the dataset.
+
+#### Top Net Senders and Receivers by Year
+
+| Migration Year | Top Net Sender | Outflow (N1 Net) | Top Net Receiver | Inflow (N1 Net) |
+|---------------|---------------|---------------|---------------|---------------|
+| 2017–18 (1718) | California | 83,080 | Florida | 70,119 |
+| 2018–19 (1819) | California | 90,409 | Florida | 74,368 |
+| 2019–20 (1920) | California | 132,963 | Florida | 93,409 |
+| 2020–21 (2021) | California | 166,241 | Florida | 136,393 |
+| 2021–22 (2122) | California | 152,316 | Florida | 136,882 |
+
+California is the number one net sender for each year and Florida is the top net receiver for each year. For California we can yet again see that peak in net loss of household in the 2020 to 2021 period.
+
+A closer look at Florida's inflow numbers, it can be seen that although the total net inflow continued to increase for 2020-21 year period the rate of increase 2020-21 jumped dramatically and slowed down dramatically in 2021-22 year period.
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+library(ggplot2)
+library(dplyr)
+
+# Florida net inflow data
+fl_inflow <- data.frame(
+  year = c("1718", "1819", "1920", "2021", "2122"),
+  inflow = c(70119, 74368, 93409, 136393, 136882)
+)
+
+# Plot
+ggplot(fl_inflow, aes(x = year, y = inflow, group = 1)) +
+  geom_line(color = "steelblue", linewidth = 1.2) +
+  geom_point(size = 3, color = "steelblue") +
+  labs(
+    title = "Florida Net Household Inflow by Year",
+    x = "Year (IRS year code)",
+    y = "Net Household Inflow"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+### Community Detection Overview
+
+Community detection was applied to the yearly migration networks using three variants of the Leiden algorithm: standard modularity Leiden, Reichardt–Bornholdt (RB) Leiden with a tunable resolution parameter ($\gamma$), and CPM Leiden. In this context, a “community” can be interpreted as a migration region: a group of states with relatively stronger net flows within the group than between groups.
+
+### Modularity Leiden and CPM Results
+
+Running standard modularity-based Leiden on each yearly migration graph consistently produced four communities for every period from 2017–18 through 2021–22. Geographically, these clusters corresponded to broad, macro-regional groupings, for example, a Western region, a Southern region, and a Northeastern/Eastern region. Although this regional structure was intuitive and aligned with well-known geographic divisions, it appeared too limited for the goals of the analysis. Relying solely on the Girvan–Newman modularity model could overlook community structures that might emerge at different levels of resolution. Therefore additional Leiden algorithm versions were applied to determine all the community structures that could be present in the data.
+
+When CPM Leiden was applied, its behavior was unexpectedly consistent across all tested resolution parameters. For all reasonable values of γ\gammaγ, CPM collapsed the network into a single community for every year in the dataset. Only at extremely high resolution settings (above γ=20) did the algorithm begin to split the network, and even then the resulting partitions consisted primarily of isolated singleton states rather than meaningful regional groupings. In practical terms, CPM treated the entire set of states as a densely connected unit, without detecting any substantive internal substructure at the scales examined. Because CPM did not yield interpretable or analytically useful communities, it was excluded from the community-count summary table and not pursued further. This outcome also suggested that, given the density and directional nature of the net-migration graph, modularity-based methods might have inherent limitations when applied to this dataset.
+
+### RB Leiden Resolution Exploration
+
+The next step was to use RB Leiden with a grid of resolution parameters. For each year and each γ, RB Leiden produced a different partition and different numbers of communites
+
+As expected, smaller γ values tended to produce fewer, larger communities, while larger γ values split the network into many smaller communities However, simply scanning community counts across γ did not immediately reveal a clear “sweet spot”. \newpage **RB Leiden Quality Scores by Resolution Parameter (**$\gamma$**)**
+
+| Year        | RB (p = 0.5) | RB (p = 1.0) | RB (p = 1.5) | RB (p = 2.0) |
+|-------------|--------------|--------------|--------------|--------------|
+| 1718        | -0.00525     | -0.00833     | -0.00408     | -0.00387     |
+| 1819        | -0.00576     | -0.00725     | -0.00591     | -0.00639     |
+| 1920        | -0.00581     | -0.00928     | -0.00907     | -0.00768     |
+| 2021        | -0.00949     | -0.01128     | -0.00346     | -0.00514     |
+| 2122        | -0.00877     | -0.01179     | -0.00394     | -0.00879     |
+| communities | 2            | 4            | 6-7          | 9-12         |
+
+It should be noted that resolution set at 1.0 for RB Leiden gave the same results as Modularity Partition Leiden, same quality scores as well. Although for regular modularity a negative quality score could be interpreted as bad RB Leiden is not constrained to be positive and negative values are expected in dense or nearly complete networks. Differences between scores are meaningful but the absolute sign of the score is not.
+
+Exploring RB Leiden across multiple resolution settings produced a range of partitions, but the results did not reveal a clear or stable resolution level to guide further analysis. When considered alongside the CPM Leiden outcome, this prompted a search for an alternative perspective. Because the migration network represents directional flows rather than undirected connectivity, Infomap emerged as a natural algorithm to apply. Although Infomap is arguably a theoretically stronger fit for a flow-based network, the project remained focused on identifying the most defensible Leiden-derived community structures, particularly those produced by RB Leiden.
+
+### Using Infomap as a Reference Partition
+
+The Infomap algorithm was then applied. Because Infomap identifies communities by optimizing information flow through random walks rather than maximizing modularity, its partitions are naturally interpreted in terms of movement pathways rather than simple edge density. Qualitatively, the Infomap results produced a moderate number of communities that resembled plausible migration regions—more nuanced than the macro-regional structure found by modularity Leiden and far more informative than the trivial single-community outcome from CPM Leiden.
+
+Considering these results, RB Leiden was rerun with closer attention to resolution values below 1.0. The goal was not to force RB Leiden to match Infomap, but to use Infomap as a reference point for what a plausible migration-based community structure might look like.
+
+During this exploration, an informative pattern emerged: RB Leiden produced stable quality scores across the resolution range 0.5–0.8, suggesting the presence of a meaningful structural plateau in this interval.
+
+A plateau in RB Leiden’s quality scores across the 0.5–0.8 resolution range suggests that the algorithm is identifying a *stable underlying structure* in the migration network. When varying the resolution parameter does not meaningfully change the quality function, it indicates that the partitions produced within that band are not arbitrary: different parameter values are converging toward community boundaries that are consistently supported by the data. Finally, resolution value γ=0.7 was selected in part because it produced the same community memberships as γ=0.5, suggesting that this shared partition reflects a non-arbitrary structure that the Leiden algorithm consistently detects in this network.
+
+### Number of communities per algorithm per year
+
+| Year | Modularity Leiden | RB γ=0.7 Leiden | Infomap |
+|------|-------------------|-----------------|---------|
+| 1718 | 4                 | 2               | 3       |
+| 1819 | 4                 | 2               | 3       |
+| 1920 | 4                 | 2               | 3       |
+| 2021 | 4                 | 2               | 3       |
+| 2122 | 4                 | 2               | 4       |
+
+This table summarizes how differently the three algorithms interpret the structure of the migration network, but the contrasts becomes much clearer when examining community membership across the years on US Maps. 
+
+\newpage 
+### Community Detection Visualizations
+**Modularity Leiden Results:**
+
+![](results/modularity_communities.png){width="100%," height="0.7\\textheight"} 
+
+Across all five migration periods (2017 through 2022), standard modularity-based Leiden consistently partitioned the U.S. into **four communities**:
+
+1.  **Far West and Mountain West** — including California, Washington, Oregon, Nevada, Arizona, Utah, New Mexico, Colorado, Idaho, Montana, Wyoming, Alaska, and Hawaii.
+
+2.  **Northeast and Mid-Atlantic** — including New York, Pennsylvania, New Jersey, Maryland, Delaware, Connecticut, and the District of Columbia.
+
+3.  **New England** — a stable cluster consisting of Massachusetts, Maine, New Hampshire, Rhode Island, and Vermont in every year.
+
+4.  **South, Midwest, and parts of the Plains** — a large, mixed region that typically included states such as Texas, Alabama, Tennessee, Georgia, Florida, Illinois, Indiana, Missouri, Kentucky, Arkansas, Iowa, Minnesota, Wisconsin, Kansas, Nebraska, and the Dakotas.
+
+The Northeast/Mid-Atlantic community and the New England community remained stable across all five years, with virtually no changes in state membership. In contrast, the Far West/Mountain West community gradually expanded eastward over time, absorbing additional states from the broad South–Midwest–Plains community. This steady shift suggests that modularity Leiden increasingly viewed western states as forming a more cohesive migration region, while the large central community correspondingly contracted. \newpage
+
+**Infomap Maps:**
+
+![](results/infomap_communities.png){width="100%," height="0.7\\textheight"}
+
+
+Infomap clusters differed substantially from modularity-based Leiden results. Infomap generated **three communities** for most years, with a fourth emerging only in the final period:
+1.  **A large, heterogeneous “core” community -** In every year except 2021–22, Infomap grouped a wide range of states, from the South, Midwest, Mountain West, and parts of the Far West, into a single dominant community. This contrasts with modularity Leiden, which consistently isolated the western states as their own region. Infomap’s grouping suggests that many of these states share similar *movement pathways* rather than forming distinct migration clusters.
+2.  **A stable Mid-Atlantic/Northeast cluster -** Across all years, New York, New Jersey, Pennsylvania, and Connecticut consistently formed a tight Infomap community, mirroring (but slightly smaller than) the comparable modularity Leiden region. This indicates that these states participate in a relatively self-contained set of migration flows.
+3.  **A stable New England cluster-** As with modularity Leiden, Massachusetts, New Hampshire, Rhode Island (and sometimes Vermont) formed a consistently separate community. This stability across algorithms suggests a strong internal flow structure in the New England region.
+4.  **A distinct western community emerging only in 2021–22-** Unlike in earlier years, where western states were absorbed into the large core community, 2021–22 produced a clear western cluster containing California, Oregon, Washington, Nevada, Idaho, Utah, Hawaii, and Alaska. This structure aligns more closely with the modularity Leiden western region and indicates a shift in the flow-based relationships during that final period.
+5.  **A small, distinct Upper Midwest cluster in 2021–22 -** In the final migration period, Infomap isolated **Illinois, Iowa, and Wisconsin** into their own small community—a structure not seen in earlier years or in any Leiden-based partitions. This suggests that in 2021–22 these states shared a more similar *migration-flow pattern* with each other than with the larger core community they previously belonged to. \newpage
+
+**RB Leiden (γ = 0.7) Maps**
+
+![](results/rb_leiden_communities.png){width="100%," height="0.7\\textheight"}
+
+At the chosen resolution of γ = 0.7, RB Leiden consistently produced a **two-community partition** across the five migration periods, with no year showing more than two clusters. This structure is far simpler than the four-region solution from modularity Leiden and more consolidated than the three- or four-community partitions produced by Infomap. Despite this simplicity, the RB γ = 0.7 results capture several structural features visible in both of the other algorithms:
+
+1.  **A Large, Mixed Western–Midwestern–Southern Community -** The first RB community combines most states in the South, Midwest, Mountain West, and Far West. This resembles Infomap’s dominant “core” community, which similarly grouped a large portion of the country into a single flow-based region. However, RB Leiden’s version is more geographically coherent and more stable across years than Infomap’s, while still capturing the broad basin of interconnected states that modularity Leiden split into western and central regions.
+2.  **A Stable Eastern Community (Northeast + Mid-Atlantic + parts of the Southeast)-** The second RB community closely resembles the union of modularity Leiden’s Northeast/Mid-Atlantic region and its separate New England cluster. RB Leiden merges these two modularity regions into a single, broad eastern cluster that persists consistently across all years. This stability parallels the consistency of the Mid-Atlantic and New England groups in Infomap, though RB Leiden keeps them joined into one larger region.
+
+A structural insight from RB Leiden is capturing the behavior of Michigan. Modularity Leiden frequently reassigned Michigan between its eastern and central regions. Infomap mostly kept Michigan inside the large mixed community without distinguishing it from surrounding states. RB Leiden uniquely places Michigan firmly in the eastern community every year except 1920, where it temporarily joins the western/central community. This suggests that Michigan’s migration flow relationships position it structurally closer to the Eastern cluster than modularity or Infomap alone would imply.
+
+Compared to Modularity Leiden and Infomap RB Leiden partitions are remarkably stable. **Michigan is the only state that changes communities at any point in the five-year period**, briefly joining the western cluster in 1919–20 before returning to the eastern community afterward. Aside from this single boundary case, all other states remain fixed in their assigned RB communities across all years. This stability is consistent with the earlier finding that γ values between 0.5 and 0.8 produced identical or near-identical partitions, suggesting that the RB γ = 0.7 solution represents a structural division in the net-flow migration network.
+
+Taken together, the RB γ = 0.7 results reflect a compromise between the two extremes. From modularity Leiden, RB preserves a clear and persistent Eastern regional structure, while also echoing the broad western grouping seen across multiple modularity runs. From Infomap, RB captures the presence of one large, flow-connected region that dominates most of the country. In this sense, RB γ = 0.7 provides a reasonable and defensible middle-ground representation of the migration network’s community structure.
+
+With this stable partition identified, the next step was to examine how these RB communities behave over time—specifically, how much migration they absorb, lose, or exchange with one another, and later a closer examination of some key state in and out community migration behavior.\newpage
+
+### RB Leiden Community Analysis
+
+**Flow-profile Classification:**
+
+With the flow classification framework established, the RB γ=0.7 communities were evaluated across all five migration periods. The resulting migration behavior profiles for each community are shown in the following table.
+
+![](images/clipboard-3276129408.png)
+
+Key Patterns:
+
+1.  Opposing roles in most years: For the first three migration periods, the two communities consistently exhibited opposite migration behavior:
+
+    -   Community 0 acted as an *Attractor*, receiving more households from outside than it lost.
+
+    -   Community 1 acted as a *Disperser*, sending out more households than it received.
+
+2.  A temporary equilibrium in 2020–21: In the 2021 migration period, both regions were classified as Stable, meaning net external flow was minimal relative to their overall migration activity. Neither region functioned as a significant net sender or receiver.
+
+3.  A complete reversal in 2021–22: In the final period, the pattern flipped:
+
+    -   Community 0 shifted from being an Attractor into a Disperser,
+
+    -   Community 1 shifted into an Attractor.
+
+These results highlight that although the structure of the RB γ = 0.7 communities remains stable across all five years, their migration roles do not. The two regions often function as complementary migration zones—one gaining households from outside while the other loses. Importantly, the stability of the community structure makes these role reversals visible: because the regional boundaries remain consistent over time, the shifts in how the regions exchange households stand out more clearly. This suggests that the reversals reflect genuine changes in national migration patterns.
+
+After examining migration dynamics at the community level, the analysis turned to state level community analysis. A few key states were pull out (California, Florida, Illinois, New York, Texas, and Ohio(just for locality sake))—to understand how each state’s position within its RB γ = 0.7 community translated into concrete patterns of net household movement. For each year, three flow-based indicators were calculated:
+
+-   **Net Internal Flow:** households gained or lost *within* the state’s own community.
+
+-   **Net External Flow:** households gained or lost *against the outside* community.
+
+-   **Combined Net Flow (RPB):** the sum of internal and external net flows, reflecting the state’s overall migration balance relative to its community structure.
+
+These metrics make it possible to see not only whether a state is gaining or losing households, but *whether those gains or losses are driven more by internal regional dynamics or by exchanges with the other community*. The following tables summarize these patterns across all five migration periods.
+
+![](images/clipboard-2346617166.png)
+
+![](images/clipboard-1975987664.png)
+
+![](images/clipboard-2580559439.png)
+
+Looking across the combined net flow table, several clear patterns emerge. Florida and Texas show consistently positive values across all five years, indicating that they function as persistent household attractors. Both states grow through a combination of strong internal gains and sustained external inflow, with Florida exhibiting especially sharp increases during 2019–20 and 2020–21. In contrast, California and New York show large and consistently negative combined net flows, reflecting steady losses both to states within their own community and to the other community. Illinois and Ohio display smaller but still consistently negative balances, suggesting more modest but persistent outflow.
+
+While the internal and external tables show similar broad tendencies, one detail stands out: California’s external flow shifts from positive to negative beginning in 2019–20, marking the point when losses to the other community began outweighing what little inflow it still attracted. This aligns with the increasingly negative combined net flow observed in the same period.
+
+Taken together, these state-level patterns *align with the community flow-role shifts* seen in the earlier flow profile classification. The years in which Community 0 transitions from attractor to stable to disperser correspond closely with the periods where its key states (California, Illinois, New York) experience their sharpest combined losses, while Community 1’s major states (Florida, Texas) show rising gains. This consistency strengthens the interpretation that the attractor/disperser role reversals reflect actual shifts in national migration behavior.
+
+The next section moves from tables to state-level graph visualizations, making these year-to-year changes easier to interpret.
+
+**State Graph Visualizations:**
+
+Only three states selected because these images are difficult to see in this format, more state graphs are available at full quality in the project /results directory. \newpage
+
+California:
+
+![](images/clipboard-580083617.png) \newpage
+
+Texas:
+
+![](images/clipboard-3858382961.png) \newpage Florida:
+
+![](images/clipboard-4063485759.png) \newpage
+
+## Conclusion
+
+This project set out to investigate U.S. state-to-state migration using graph analysis tools and the Leiden community detection algorithm. IRS household migration data from 2017–18 through 2021–22 were converted into a directed, weighted net-flow network, where edges represented dominant household movement between states. Basic graph summaries showed clear large-scale patterns: California and New York acted as persistent net senders, while Florida and Texas were persistent net receivers, with migration imbalances peaking during the 2020–21 pandemic period.
+
+Different community detection algorithms revealed different perspectives on the migration network. Modularity Leiden consistently produced four broad macro-regions that aligned with familiar geographic divisions but offered limited granularity. CPM Leiden, by contrast, found no meaningful subdivision at practical resolution settings, essentially treating all states as one highly interconnected unit. RB Leiden allowed communities to be examined across multiple resolution levels, and a stable partition emerged in the mid-range that appeared to reflect a non-arbitrary regional structure. This partition was selected for deeper flow-based analysis, including internal vs. external migration flows and state-level movement patterns within and across those regions.
+
+The community-level flow analysis expanded these structural findings by examining how each RB community functioned as a migration “zone” over time. Although the RB γ = 0.7 community boundaries remained stable across all five years, their migration roles shifted: one region would act as a net attractor while the other acted as a net disperser, and in later years these roles reversed. This pattern suggests that even when the broad regional structure of migration remains unchanged, underlying migration pressures and directional flows can shift substantially from year to year—revealing dynamics that topology alone cannot capture.
+
+Future work could take several directions:
+
+**Reexamining the four-community modularity Leiden solution.** It may have been premature to set this result aside simply because it came from “basic modularity.” A more thorough analysis might reveal meaningful broad-scale regional patterns that were overlooked during this project.
+
+**Conducting a full analysis of Infomap communities.** Because Infomap captures flow-based structure rather than modularity structure, its partitions may be better suited to a network built from directional net flows.
+
+**Revisiting the choice to use net flows.** Using full bidirectional flows instead of dominant-direction net migration could produce a more nuanced and information-rich network. This alternative representation may change community structure or highlight dynamics that net flows obscure.
+
+**Exploring the N2 and AGI variables.** Incorporating the total number of individuals (N2) or income flows (AGI) into the weights could move the analysis beyond measuring only the magnitude of household movement. These additional variables may help reveal why migration patterns shift—for example, whether certain regions attract higher-income migrants or larger households.
+
+Overall, this project demonstrates how Leiden functions in practice on real migration data, the kinds of insights it can offer, and the limitations that arise when applying it to a dataset with the structural properties of IRS state-to-state migration flows. It also shows how structural and flow-based perspectives complement each other: community boundaries reveal where migration patterns are stable, while flow dynamics reveal how those regions evolve over time.
+
+## References and Links to downloads
+
+Natural Earth files: <https://www.naturalearthdata.com/downloads/110m-cultural-vectors/>
+
+Visual Studio C++ build tools: <https://visualstudio.microsoft.com/downloads/?q=build+tools>
+
+Python version 3.10: <https://www.python.org/downloads/release/python-31011/>
+
+IRS migration data: <https://www.irs.gov/statistics/soi-tax-stats-migration-data>
+
+-   Blondel, V. D., Guillaume, J.-L., Lambiotte, R., & Lefebvre, E. (2008). *Fast unfolding of communities in large networks*. Journal of Statistical Mechanics: Theory and Experiment, 2008(10), P10008.
+-   Traag, V. A., Waltman, L., & van Eck, N. J. (2019). *From Louvain to Leiden: Guaranteeing well-connected communities*. Scientific Reports, 9(1), 1–12
+-   Traag, V. A. (2015). *Louvain method for community detection*. (Background on RB and CPM models in modularity generalizations.)
+-   Rosvall, M., & Bergstrom, C. T. (2008). *Maps of random walks on complex networks reveal community structure*. PNAS, 105(4), 1118–1123.
+-   Traag, Vincent A., Paul Van Dooren, and Yurii Nesterov. “Narrow Scope for Resolution-Limit-Free Community Detection.” *Physical Review E*, vol. 84, no. 1, 2011, pp. 016114. *APS*, doi:10.1103/PhysRevE.84.016114.
